@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Real Physics Multiplayer Racing</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        body { margin: 0; background: #1a1a1a; overflow: hidden; font-family: sans-serif; color: white; }
+        canvas { display: block; }
+        #ui { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.8); padding: 15px; border-radius: 8px; border: 1px solid #444; }
+        input { background: #333; border: 1px solid #555; color: white; padding: 5px; margin-top: 5px; }
+        button { background: #e74c3c; border: none; color: white; padding: 5px 10px; cursor: pointer; border-radius: 4px; }
+        .stat { color: #0f0; font-family: monospace; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div>Your ID: <span class="stat" id="my-id">...</span></div>
+        <input type="text" id="join-id" placeholder="Paste Friend's ID">
+        <button onclick="connectToFriend()">Join Friend</button>
+        <hr>
+        <div class="stat">Speed: <span id="speed">0</span> km/h</div>
+        <div style="font-size: 10px; opacity: 0.6; margin-top: 5px;">WASD or Arrows to Drive</div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// --- MULTIPLAYER LOGIC ---
+const peer = new Peer();
+let conn;
+let remotePlayers = {};
+
+peer.on('open', (id) => {
+    document.getElementById('my-id').innerText = id;
+});
+
+// Handling incoming connections (Host side)
+peer.on('connection', (connection) => {
+    conn = connection;
+    setupChat();
+});
+
+function connectToFriend() {
+    const friendId = document.getElementById('join-id').value;
+    conn = peer.connect(friendId);
+    setupChat();
+}
+
+function setupChat() {
+    conn.on('data', (data) => {
+        remotePlayers[conn.peer] = data; // Update remote car position
+    });
+}
+
+// --- CAR PHYSICS ---
+const car = {
+    x: 300, y: 300, angle: 0, speed: 0,
+    velocity: {x: 0, y: 0},
+    accel: 0.15, friction: 0.97, drift: 0.95,
+    steer: 0, color: '#e74c3c'
+};
+
+const keys = {};
+window.onkeydown = (e) => keys[e.code] = true;
+window.onkeyup = (e) => keys[e.code] = false;
+
+function update() {
+    // Movement
+    if (keys["ArrowUp"] || keys["KeyW"]) car.speed += car.accel;
+    if (keys["ArrowDown"] || keys["KeyS"]) car.speed -= car.accel;
+    car.speed *= car.friction;
+
+    // Realistic Steering
+    if (keys["ArrowLeft"] || keys["KeyA"]) car.steer -= 0.004;
+    else if (keys["ArrowRight"] || keys["KeyD"]) car.steer += 0.004;
+    else car.steer *= 0.8;
+
+    car.angle += car.steer * (car.speed * 0.2);
+
+    // Drift Physics (The "Real" feel)
+    const dirX = Math.sin(car.angle);
+    const dirY = -Math.cos(car.angle);
+    const grip = (Math.abs(car.steer) > 0.02) ? car.drift : 0.98;
+
+    car.velocity.x = car.velocity.x * grip + dirX * car.speed * (1 - grip);
+    car.velocity.y = car.velocity.y * grip + dirY * car.speed * (1 - grip);
+
+    car.x += car.velocity.x;
+    car.y += car.velocity.y;
+
+    // Send data to friend
+    if (conn && conn.open) {
+        conn.send({ x: car.x, y: car.y, angle: car.angle, color: car.color });
+    }
+
+    document.getElementById("speed").innerText = Math.round(Math.abs(car.speed) * 15);
+}
+
+function drawCar(pX, pY, pAngle, pColor) {
+    ctx.save();
+    ctx.translate(pX, pY);
+    ctx.rotate(pAngle);
+    
+    // Body
+    ctx.fillStyle = pColor;
+    ctx.fillRect(-12, -22, 24, 44);
+    // Roof
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    ctx.fillRect(-9, -5, 18, 15);
+    // Lights
+    ctx.fillStyle = "yellow";
+    ctx.fillRect(-10, -22, 5, 3);
+    ctx.fillRect(5, -22, 5, 3);
+    
+    ctx.restore();
+}
+
+function loop() {
+    ctx.fillStyle = "#222"; // Background
+    ctx.fillRect(0,0, canvas.width, canvas.height);
+    
+    // Draw Grid
+    ctx.strokeStyle = "#333";
+    for(let i=0; i<canvas.width; i+=50) {
+        ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i, canvas.height); ctx.stroke();
+    }
+
+    update();
+    
+    // Draw Me
+    drawCar(car.x, car.y, car.angle, car.color);
+
+    // Draw Others
+    for (let id in remotePlayers) {
+        const p = remotePlayers[id];
+        drawCar(p.x, p.y, p.angle, "#3498db"); // Friends are Blue
+    }
+
+    requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
